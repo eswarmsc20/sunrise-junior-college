@@ -1,7 +1,14 @@
-import React, { useState, useEffect } from 'react';
-import { User, Award, BookOpen, Calendar, CheckCircle2, Download, LogOut, ShieldCheck, Clock, FileText, MapPin, Navigation, Receipt, MessageSquare, AlertCircle, AlertTriangle } from 'lucide-react';
-import { COLLEGE_LOCATION, calculateDistanceMeters, createWhatsAppLink, getCurrentGpsPosition, getCollegeDirectionsUrl } from '../utils/geoUtils';
+import React, { useState, useEffect, useRef } from 'react';
+import { User, Award, BookOpen, Calendar, CheckCircle2, Download, LogOut, ShieldCheck, Clock, FileText, MapPin, Navigation, Receipt, MessageSquare, AlertCircle, AlertTriangle, Home, Radio } from 'lucide-react';
+import { COLLEGE_LOCATION, calculateDistanceMeters, createWhatsAppLink, getCurrentGpsPosition, watchGpsPosition, getCollegeDirectionsUrl } from '../utils/geoUtils';
 import { getTodayBiometricRecord } from '../utils/biometricAttendanceService';
+import {
+  getStudentLocationRecord,
+  updateStudentLiveLocation,
+  saveStudentHomeLocation,
+  getGoogleMapsPinUrl,
+  HOME_RADIUS_METERS
+} from '../utils/studentTrackingService';
 import sunriseLogo from '../assets/sunrise_official_logo.png';
 
 export default function StudentPortal({ 
@@ -23,6 +30,13 @@ export default function StudentPortal({
   );
   const [locationCaution, setLocationCaution] = useState(false);
 
+  // Live Student Safety & Home-Arrival Tracking State
+  const studentKey = student.id || student.hallTicket;
+  const [liveTrack, setLiveTrack] = useState(() => getStudentLocationRecord(studentKey));
+  const [trackingActive, setTrackingActive] = useState(false);
+  const [savingHome, setSavingHome] = useState(false);
+  const stopWatchRef = useRef(null);
+
   const s = student;
   const checkedIn = !!todayRecord;
   const checkInTime = todayRecord?.checkInTime || s.attendanceLog?.checkInTime || '—';
@@ -31,10 +45,164 @@ export default function StudentPortal({
     const refreshAttendance = () => {
       setTodayRecord(getTodayBiometricRecord(student.id || student.hallTicket, 'student'));
     };
+    const refreshTracking = () => {
+      setLiveTrack(getStudentLocationRecord(studentKey));
+    };
     refreshAttendance();
+    refreshTracking();
     window.addEventListener('sunrise_biometric_updated', refreshAttendance);
-    return () => window.removeEventListener('sunrise_biometric_updated', refreshAttendance);
-  }, [student.id, student.hallTicket]);
+    window.addEventListener('sunrise_tracking_updated', refreshTracking);
+    return () => {
+      window.removeEventListener('sunrise_biometric_updated', refreshAttendance);
+      window.removeEventListener('sunrise_tracking_updated', refreshTracking);
+    };
+  }, [student.id, student.hallTicket, studentKey]);
+
+  // Automatic Live GPS Safety Tracking when student opens APK / Student Portal
+  useEffect(() => {
+    let mounted = true;
+    const pushPosition = async (pos) => {
+      if (!mounted) return;
+      const dist = calculateDistanceMeters(
+        pos.lat,
+        pos.lng,
+        COLLEGE_LOCATION.lat,
+        COLLEGE_LOCATION.lng
+      );
+      setCurrentDistance(dist);
+      setTrackingActive(true);
+      const updated = await updateStudentLiveLocation({
+        studentId: studentKey,
+        name: s.name,
+        hallTicket: s.hallTicket,
+        group: s.groupFull || s.group,
+        phone: s.phone,
+        fatherName: s.fatherName,
+        fatherPhone: s.fatherPhone,
+        lat: pos.lat,
+        lng: pos.lng,
+        accuracy: pos.accuracy,
+        source: 'Student APK Live GPS'
+      });
+      if (mounted && updated) setLiveTrack(updated);
+    };
+
+    const startTracking = async () => {
+      try {
+        const initialPos = await getCurrentGpsPosition();
+        await pushPosition(initialPos);
+      } catch (e) {
+        // Silent fallback until user grants location or clicks Scan GPS
+      }
+      try {
+        const stopFn = await watchGpsPosition(
+          (pos) => pushPosition(pos),
+          () => {}
+        );
+        if (mounted) {
+          stopWatchRef.current = stopFn;
+        } else if (stopFn) {
+          stopFn();
+        }
+      } catch (e) {}
+    };
+
+    startTracking();
+    return () => {
+      mounted = false;
+      if (stopWatchRef.current) {
+        try {
+          stopWatchRef.current();
+        } catch (e) {}
+        stopWatchRef.current = null;
+      }
+    };
+  }, [studentKey, s.name, s.hallTicket, s.group, s.groupFull, s.phone, s.fatherName, s.fatherPhone]);
+
+  // One-tap Set Current Location as Home GPS
+  const handleSetHomeLocation = async () => {
+    setSavingHome(true);
+    try {
+      const pos = await getCurrentGpsPosition();
+      const updated = await saveStudentHomeLocation({
+        studentId: studentKey,
+        name: s.name,
+        hallTicket: s.hallTicket,
+        group: s.groupFull || s.group,
+        phone: s.phone,
+        fatherName: s.fatherName,
+        fatherPhone: s.fatherPhone,
+        homeLat: pos.lat,
+        homeLng: pos.lng,
+        homeLabel: `${s.name}'s Home`
+      });
+      if (updated) setLiveTrack(updated);
+      if (onSendAlert) {
+        onSendAlert({
+          title: '🏠 Home Location Pinned Successfully!',
+          message: `Your Home GPS (${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}) is saved. Management & parents will automatically know when you reach home safely.`
+        });
+      }
+    } catch (err) {
+      if (onSendAlert) {
+        onSendAlert({
+          title: 'GPS Required to Pin Home',
+          message: err.message || 'Please turn on GPS / Location permission to set your Home location.'
+        });
+      }
+    } finally {
+      setSavingHome(false);
+    }
+  };
+
+  // Manual "Reached Home Safely" Check-in with Live GPS
+  const handleReachedHomeCheckIn = async () => {
+    setSavingHome(true);
+    try {
+      const pos = await getCurrentGpsPosition();
+      const updated = await saveStudentHomeLocation({
+        studentId: studentKey,
+        name: s.name,
+        hallTicket: s.hallTicket,
+        group: s.groupFull || s.group,
+        phone: s.phone,
+        fatherName: s.fatherName,
+        fatherPhone: s.fatherPhone,
+        homeLat: liveTrack?.homeLat ?? pos.lat,
+        homeLng: liveTrack?.homeLng ?? pos.lng,
+        homeLabel: liveTrack?.homeLabel || `${s.name}'s Home`
+      });
+      const finalRec = await updateStudentLiveLocation({
+        studentId: studentKey,
+        name: s.name,
+        hallTicket: s.hallTicket,
+        group: s.groupFull || s.group,
+        phone: s.phone,
+        fatherName: s.fatherName,
+        fatherPhone: s.fatherPhone,
+        lat: pos.lat,
+        lng: pos.lng,
+        accuracy: pos.accuracy,
+        source: 'Home Arrival Check-In'
+      });
+      if (finalRec || updated) setLiveTrack(finalRec || updated);
+      if (onSendAlert) {
+        onSendAlert({
+          title: '🏠 Reached Home Safely Recorded!',
+          message: `Management & Admin Portal updated: ${s.name} reached home safely at ${finalRec?.lastUpdatedTime || 'now'}.`
+        });
+      }
+    } catch (err) {
+      if (onSendAlert) {
+        onSendAlert({
+          title: 'Enable GPS Location',
+          message: err.message || 'Turn on phone GPS to verify Home arrival.'
+        });
+      }
+    } finally {
+      setSavingHome(false);
+    }
+  };
 
   const fee = s.feeDetails || {
     totalFee: 35000,
@@ -300,6 +468,108 @@ Principal Desk: 8143217785`;
               </a>
             </div>
           )}
+        </div>
+
+        {/* Student Safety & Home-Arrival Live Location Card (Visible to Management) */}
+        <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white rounded-3xl p-5 sm:p-6 shadow-lg border border-indigo-800/60">
+          <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={`text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider flex items-center gap-1.5 ${
+                  trackingActive ? 'bg-emerald-400 text-slate-950' : 'bg-amber-400 text-slate-950'
+                }`}>
+                  <Radio className={`w-3 h-3 ${trackingActive ? 'animate-pulse' : ''}`} />
+                  <span>{trackingActive ? 'Live Safety Tracking Active' : 'Safety GPS Ready'}</span>
+                </span>
+                <span className="text-xs text-slate-300">
+                  Shared with Sunrise College Management for Student Safety
+                </span>
+              </div>
+
+              <h3 className="text-base sm:text-lg font-black text-white flex items-center gap-2">
+                <Home className="w-5 h-5 text-amber-400" />
+                <span>
+                  Current Location Status:{' '}
+                  <span className={
+                    liveTrack?.status === 'AT_HOME'
+                      ? 'text-emerald-400'
+                      : liveTrack?.status === 'AT_COLLEGE'
+                      ? 'text-cyan-300'
+                      : 'text-amber-300'
+                  }>
+                    {liveTrack?.statusLabel || 'Detecting Location...'}
+                  </span>
+                </span>
+              </h3>
+
+              <p className="text-xs text-slate-300">
+                {liveTrack?.teluguStatus || 'మీ లైవ్ లొకేషన్ కాలేజీ మేనేజ్‌మెంట్ సేఫ్టీ ట్రాకర్‌కు సింక్ అవుతుంది.'}
+                {liveTrack?.lastUpdatedTime && (
+                  <span className="ml-2 font-mono text-amber-300">
+                    (Updated: {liveTrack.lastUpdatedTime})
+                  </span>
+                )}
+              </p>
+
+              <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-300 pt-1">
+                <span>
+                  Home GPS:{' '}
+                  <strong className={liveTrack?.homeLat ? 'text-emerald-300' : 'text-amber-300'}>
+                    {liveTrack?.homeLat
+                      ? `Pinned ✓ (${liveTrack.distanceFromHome !== null ? `${liveTrack.distanceFromHome}m from Home` : 'Saved'})`
+                      : 'Not Pinned Yet (Tap "Set My Home")'}
+                  </strong>
+                </span>
+                {liveTrack?.lat && (
+                  <a
+                    href={getGoogleMapsPinUrl(liveTrack.lat, liveTrack.lng)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-cyan-300 hover:text-cyan-200 underline font-bold"
+                  >
+                    View My Live Pin on Maps →
+                  </a>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={handleSetHomeLocation}
+                disabled={savingHome}
+                className="bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs px-4 py-2.5 rounded-xl shadow transition flex items-center gap-1.5 cursor-pointer"
+              >
+                <MapPin className="w-3.5 h-3.5" />
+                <span>{savingHome ? 'Saving...' : liveTrack?.homeLat ? 'Update Home Location' : 'Set Current Location as My Home'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleReachedHomeCheckIn}
+                disabled={savingHome}
+                className="bg-emerald-500 hover:bg-emerald-600 text-white font-black text-xs px-4 py-2.5 rounded-xl shadow transition flex items-center gap-1.5 cursor-pointer"
+              >
+                <Home className="w-3.5 h-3.5" />
+                <span>I Reached Home Safely (ఇంటికి చేరుకున్నాను)</span>
+              </button>
+
+              {liveTrack?.lat && (
+                <a
+                  href={createWhatsAppLink(
+                    s.fatherPhone || s.phone,
+                    `*SUNRISE JUNIOR COLLEGE — STUDENT SAFETY UPDATE*\nStudent: *${s.name}* (${s.hallTicket})\nStatus: *${liveTrack.statusLabel}*\nTime: ${liveTrack.lastUpdatedTime}\nLive Location: ${getGoogleMapsPinUrl(liveTrack.lat, liveTrack.lng)}`
+                  )}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="bg-white/10 hover:bg-white/20 text-white border border-white/20 font-bold text-xs px-3.5 py-2.5 rounded-xl transition flex items-center gap-1.5"
+                >
+                  <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Share Live Pin to Father</span>
+                </a>
+              )}
+            </div>
+          </div>
         </div>
 
         {/* 4 Summary Metric Cards */}

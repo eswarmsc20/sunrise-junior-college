@@ -7,6 +7,7 @@ import { getSavedExamQuestions, saveExamQuestions, DEFAULT_EXAM_QUESTIONS } from
 import { getMarksApprovalRequests, getEnrolledStudents } from '../utils/marksApprovalService';
 import { getTodayBiometricLogs } from '../utils/biometricAttendanceService';
 import AdminMarksApprovalSection from './AdminMarksApprovalSection';
+import AdminStudentTrackerSection from './AdminStudentTrackerSection';
 import sunriseLogo from '../assets/sunrise_official_logo.png';
 
 export default function AdminPortal({ 
@@ -589,6 +590,18 @@ export default function AdminPortal({
           >
             <MapPin className="w-4 h-4 text-emerald-400" />
             <span>GPS 20m Attendance ({todayBiometricLogs.length})</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('live_tracker')}
+            className={`text-xs font-bold px-4 py-2.5 rounded-xl transition flex items-center gap-2 ${
+              activeTab === 'live_tracker'
+                ? 'bg-emerald-700 text-white shadow ring-2 ring-amber-400'
+                : 'bg-emerald-50 text-emerald-900 hover:bg-emerald-100 border border-emerald-200'
+            }`}
+          >
+            <MapPin className="w-4 h-4 text-emerald-600" />
+            <span>🛰️ Live Student Tracker (ఇంటికి వెళ్లారా?)</span>
           </button>
 
           <button
@@ -1814,6 +1827,14 @@ export default function AdminPortal({
             onStudentsUpdated={() => {
               setStudents(getEnrolledStudents());
             }}
+          />
+        )}
+
+        {/* Tab 9: Live Student Location & Home Arrival Safety Tracker */}
+        {activeTab === 'live_tracker' && (
+          <AdminStudentTrackerSection
+            students={students}
+            onSendAlert={onSendAlert}
           />
         )}
 
