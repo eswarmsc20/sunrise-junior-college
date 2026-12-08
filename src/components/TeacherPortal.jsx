@@ -5,9 +5,10 @@ import {
   HelpCircle, CheckCircle2, FileText, ArrowRight, Clock, AlertCircle, Eye
 } from 'lucide-react';
 import initialStudentsData from '../data/studentsData.json';
-import { createWhatsAppLink } from '../utils/geoUtils';
+import { createWhatsAppLink, COLLEGE_LOCATION } from '../utils/geoUtils';
 import { getSavedExamQuestions, saveExamQuestions } from '../data/defaultExamQuestions';
 import { getEnrolledStudents, getMarksApprovalRequests } from '../utils/marksApprovalService';
+import { getTodayBiometricRecord } from '../utils/biometricAttendanceService';
 import TeacherMarksEntryModal from './TeacherMarksEntryModal';
 import sunriseLogo from '../assets/sunrise_official_logo.png';
 
@@ -20,6 +21,9 @@ export default function TeacherPortal({ teacher, onLogout, onOpenReceipt, onOpen
   const [marksRequests, setMarksRequests] = useState(() => getMarksApprovalRequests());
   const [marksSearchTerm, setMarksSearchTerm] = useState('');
   const [marksStreamFilter, setMarksStreamFilter] = useState('ALL');
+  const [teacherBiometricRecord, setTeacherBiometricRecord] = useState(() =>
+    getTodayBiometricRecord(teacher?.id || teacher?.name, 'teacher')
+  );
 
   useEffect(() => {
     const handleStudentsUpdate = () => {
@@ -28,13 +32,19 @@ export default function TeacherPortal({ teacher, onLogout, onOpenReceipt, onOpen
     const handleApprovalsUpdate = () => {
       setMarksRequests(getMarksApprovalRequests());
     };
+    const handleBiometricUpdate = () => {
+      setTeacherBiometricRecord(getTodayBiometricRecord(teacher?.id || teacher?.name, 'teacher'));
+      setStudents(getEnrolledStudents());
+    };
     window.addEventListener('sunrise_students_updated', handleStudentsUpdate);
     window.addEventListener('sunrise_marks_approvals_updated', handleApprovalsUpdate);
+    window.addEventListener('sunrise_biometric_updated', handleBiometricUpdate);
     return () => {
       window.removeEventListener('sunrise_students_updated', handleStudentsUpdate);
       window.removeEventListener('sunrise_marks_approvals_updated', handleApprovalsUpdate);
+      window.removeEventListener('sunrise_biometric_updated', handleBiometricUpdate);
     };
-  }, []);
+  }, [teacher?.id, teacher?.name]);
 
   // --- ATTENDANCE STATE ---
   const [selectedGroup, setSelectedGroup] = useState('MPC');
@@ -114,10 +124,11 @@ export default function TeacherPortal({ teacher, onLogout, onOpenReceipt, onOpen
 
   const filteredStudents = students.filter(s => {
     const matchesGroup = selectedGroup === 'ALL' || s.group === selectedGroup;
-    const matchesSearch = s.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                          s.hallTicket.includes(searchTerm) ||
-                          s.phone.includes(searchTerm) ||
-                          (s.admissionNo && s.admissionNo.toLowerCase().includes(searchTerm.toLowerCase()));
+    const term = searchTerm.toLowerCase();
+    const matchesSearch = (s.name || '').toLowerCase().includes(term) ||
+                          String(s.hallTicket || '').toLowerCase().includes(term) ||
+                          String(s.phone || '').toLowerCase().includes(term) ||
+                          String(s.admissionNo || '').toLowerCase().includes(term);
     return matchesGroup && matchesSearch;
   });
 
@@ -274,7 +285,7 @@ export default function TeacherPortal({ teacher, onLogout, onOpenReceipt, onOpen
                 {teacher?.name || 'Senior Lecturer Sri K. Ramanjaneyulu'}
               </h2>
               <p className="text-xs text-slate-300">
-                Department of Physics • Faculty ID: <strong>{teacher?.id || 'TCH101'}</strong> • Streams: MPC, BiPC, CEC, MEC, HEC
+                Department of {teacher?.department || teacher?.subject || 'Academics'} • Faculty ID: <strong>{teacher?.id || 'TCH101'}</strong> • Streams: MPC, BiPC, CEC, MEC, HEC
               </p>
             </div>
           </div>
@@ -283,9 +294,9 @@ export default function TeacherPortal({ teacher, onLogout, onOpenReceipt, onOpen
             {onOpenBiometric && (
               <button
                 onClick={onOpenBiometric}
-                className="bg-cyan-700 hover:bg-cyan-800 text-white text-xs font-bold px-4 py-2.5 rounded-xl shadow transition flex items-center gap-1.5"
+                className="bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-black px-4 py-2.5 rounded-xl shadow transition flex items-center gap-1.5 cursor-pointer"
               >
-                <span>Face Biometric Scan</span>
+                <span>📷 Teacher Biometric Attendance ({COLLEGE_LOCATION.allowedRadiusMeters}m)</span>
               </button>
             )}
             <button
@@ -305,6 +316,56 @@ export default function TeacherPortal({ teacher, onLogout, onOpenReceipt, onOpen
           </div>
         </div>
 
+        {/* Teacher 20m GPS Biometric Self-Attendance Status Ribbon */}
+        <div className={`rounded-3xl p-4 sm:p-5 border-2 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 ${
+          teacherBiometricRecord
+            ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+            : 'bg-white border-indigo-200 text-slate-900'
+        }`}>
+          <div className="flex items-center gap-3">
+            <div className={`w-11 h-11 rounded-2xl flex items-center justify-center flex-shrink-0 ${
+              teacherBiometricRecord ? 'bg-emerald-600 text-white' : 'bg-indigo-100 text-indigo-700'
+            }`}>
+              <MapPin className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-slate-900 text-amber-400">
+                  Faculty {COLLEGE_LOCATION.allowedRadiusMeters}m Geofence Biometric
+                </span>
+                {teacherBiometricRecord ? (
+                  <span className="text-xs font-black text-emerald-700">
+                    ✓ PRESENT TODAY ({teacherBiometricRecord.checkInTime} • {teacherBiometricRecord.distanceMeters}m)
+                  </span>
+                ) : (
+                  <span className="text-xs font-bold text-amber-700">
+                    Not Marked Today — Stand within {COLLEGE_LOCATION.allowedRadiusMeters}m of College & Turn On Biometric
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-600 mt-0.5">
+                {teacherBiometricRecord
+                  ? 'Your biometric faculty attendance has been verified within 20m college premises and synced to Admin Portal.'
+                  : 'Teachers must be within 20 meters of Sunrise Junior College to mark biometric attendance. Trying outside will display a location caution.'}
+              </p>
+            </div>
+          </div>
+
+          {onOpenBiometric && (
+            <button
+              onClick={onOpenBiometric}
+              className={`text-xs font-black px-4 py-2.5 rounded-xl shadow transition flex items-center gap-1.5 flex-shrink-0 cursor-pointer ${
+                teacherBiometricRecord
+                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                  : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+              }`}
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              <span>{teacherBiometricRecord ? 'Re-verify Biometric' : 'Mark My Biometric Attendance'}</span>
+            </button>
+          )}
+        </div>
+
         {/* Top Tab Switcher */}
         <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
           <button
@@ -316,7 +377,7 @@ export default function TeacherPortal({ teacher, onLogout, onOpenReceipt, onOpen
             }`}
           >
             <UserCheck className="w-4 h-4 text-emerald-400" />
-            <span>Daily Attendance & 50m GPS Geofence</span>
+            <span>Daily Attendance & 20m GPS Geofence</span>
           </button>
 
           <button
@@ -428,7 +489,7 @@ export default function TeacherPortal({ teacher, onLogout, onOpenReceipt, onOpen
                 <span className="text-emerald-700 bg-emerald-100 px-2.5 py-0.5 rounded-md font-bold">Present: {presentCount}</span>
                 <span className="text-red-700 bg-red-100 px-2.5 py-0.5 rounded-md font-bold">Absent: {absentCount}</span>
                 <span className="text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-md hidden sm:inline">
-                  GPS Geofence (50m Limit): Active
+                  GPS Geofence (20m Limit): Active
                 </span>
               </div>
 
@@ -459,7 +520,7 @@ export default function TeacherPortal({ teacher, onLogout, onOpenReceipt, onOpen
                       <th className="py-3.5 px-3">Adm No / Hall Ticket</th>
                       <th className="py-3.5 px-3">Student Name</th>
                       <th className="py-3.5 px-3">Father & Phone</th>
-                      <th className="py-3.5 px-3 text-center">GPS Geofence (50m)</th>
+                      <th className="py-3.5 px-3 text-center">GPS Geofence (20m)</th>
                       <th className="py-3.5 px-3 text-center">Today's Status</th>
                       <th className="py-3.5 px-3 text-center">Quick Actions</th>
                     </tr>
@@ -484,9 +545,13 @@ export default function TeacherPortal({ teacher, onLogout, onOpenReceipt, onOpen
                             <span className="text-[11px] text-slate-500 font-mono">{s.fatherPhone}</span>
                           </td>
                           <td className="py-3 px-3 text-center">
-                            <span className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded text-[10px] font-bold">
-                              <MapPin className="w-3 h-3 text-emerald-600" />
-                              <span>{dist}m (Inside 50m)</span>
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border ${
+                              dist <= COLLEGE_LOCATION.allowedRadiusMeters
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                : 'bg-red-50 text-red-800 border-red-200'
+                            }`}>
+                              <MapPin className={`w-3 h-3 ${dist <= COLLEGE_LOCATION.allowedRadiusMeters ? 'text-emerald-600' : 'text-red-600'}`} />
+                              <span>{dist}m ({dist <= COLLEGE_LOCATION.allowedRadiusMeters ? 'Inside 20m' : 'Outside 20m'})</span>
                             </span>
                           </td>
                           <td className="py-3 px-3 text-center">

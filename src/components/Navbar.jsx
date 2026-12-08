@@ -229,7 +229,7 @@ export default function Navbar({
                 className="w-full bg-cyan-700 hover:bg-cyan-800 text-white font-extrabold py-2.5 rounded-xl shadow-sm flex items-center justify-center gap-2 text-xs"
               >
                 <Camera className="w-4 h-4" />
-                <span>50m Face Recognition Biometric</span>
+                <span>20m Face Recognition Biometric</span>
               </button>
 
               <button

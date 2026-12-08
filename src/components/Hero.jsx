@@ -109,7 +109,7 @@ export default function Hero({ onOpenLogin, onPlayVideo, onOpenPayment, onOpenEx
                 className="bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-500/40 text-cyan-300 text-xs font-bold px-3 py-2 rounded-lg flex items-center justify-center gap-1.5 transition"
               >
                 <Camera className="w-3.5 h-3.5 text-cyan-400 flex-shrink-0" />
-                <span className="truncate">50m Face Attendance</span>
+                <span className="truncate">20m Face Attendance</span>
               </button>
 
               <a

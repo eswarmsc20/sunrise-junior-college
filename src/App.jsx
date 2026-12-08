@@ -24,6 +24,8 @@ import CampaignManagerModal from './components/CampaignManagerModal';
 import FaceBiometricModal from './components/FaceBiometricModal';
 import ExamPortalModal from './components/ExamPortalModal';
 import NotificationToast from './components/NotificationToast';
+import initialStudents from './data/studentsData.json';
+import initialTeachers from './data/teachersData.json';
 
 export default function App() {
   // App opens directly on the dedicated Gradient Navy Blue Login Page as requested
@@ -106,15 +108,19 @@ export default function App() {
   };
 
   const handleEnrollStudent = (newStudent) => {
-    const existing = JSON.parse(localStorage.getItem('sunrise_enrolled_students') || '[]');
+    const saved = localStorage.getItem('sunrise_enrolled_students');
+    const existing = saved ? JSON.parse(saved) : initialStudents;
     const updated = [newStudent, ...existing];
     localStorage.setItem('sunrise_enrolled_students', JSON.stringify(updated));
+    window.dispatchEvent(new Event('sunrise_students_updated'));
   };
 
   const handleEnrollTeacher = (newTeacher) => {
-    const existing = JSON.parse(localStorage.getItem('sunrise_enrolled_teachers') || '[]');
+    const saved = localStorage.getItem('sunrise_enrolled_teachers');
+    const existing = saved ? JSON.parse(saved) : initialTeachers;
     const updated = [newTeacher, ...existing];
     localStorage.setItem('sunrise_enrolled_teachers', JSON.stringify(updated));
+    window.dispatchEvent(new Event('sunrise_teachers_updated'));
   };
 
   const handlePaymentSuccess = (receiptData, openReceipt = false) => {
@@ -129,9 +135,10 @@ export default function App() {
   };
 
   const handleAttendanceRecorded = (record) => {
+    const roleLabel = record.role === 'teacher' ? 'Teacher' : 'Student';
     triggerAlert({
-      title: "Biometric Attendance Verified (50m Geofence)",
-      message: `Face match verified for ${record.studentName} at ${record.distanceMeters}m from campus. Alert dispatched to ${record.parentPhone}.`
+      title: `${roleLabel} Biometric Attendance: PRESENT (20m Geofence)`,
+      message: `Face biometric verified for ${record.name || record.studentName} at ${record.distanceMeters}m from campus (${record.checkInTime || 'Now'}). Status synced to portal.`
     });
   };
 
@@ -172,6 +179,7 @@ export default function App() {
           onClose={() => setBiometricModalOpen(false)}
           onAttendanceRecorded={handleAttendanceRecorded}
           onSendAlert={triggerAlert}
+          currentPortal={currentPortal}
         />
         <NotificationToast
           alert={notificationAlert}

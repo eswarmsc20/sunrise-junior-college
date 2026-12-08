@@ -35,7 +35,7 @@
         </provider>
     </application>
 
-    <!-- Permissions for Camera (Biometric Face Attendance), GPS (50m Geofence), and Connectivity -->
+    <!-- Permissions for Camera (Biometric Face Attendance), GPS (20m Geofence), and Connectivity -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />

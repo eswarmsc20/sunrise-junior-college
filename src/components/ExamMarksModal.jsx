@@ -51,6 +51,31 @@ export default function ExamMarksModal({ isOpen, onClose, student, onSendAlert }
   const totalScored = currentMarksEntries.reduce((sum, [, score]) => sum + Number(score), 0);
   const totalMax = currentMarksEntries.length * maxPerSubject;
   const percentage = totalMax > 0 ? Math.round((totalScored / totalMax) * 100) : 0;
+  const allSubjectsPassed =
+    currentMarksEntries.length > 0 &&
+    currentMarksEntries.every(([, score]) => Number(score) >= passPerSubject);
+
+  const computedGrade = !allSubjectsPassed
+    ? 'FAIL'
+    : percentage >= 85
+    ? 'Grade A1'
+    : percentage >= 75
+    ? 'Grade A2'
+    : percentage >= 60
+    ? 'Grade B1'
+    : percentage >= 50
+    ? 'Grade B2'
+    : 'Grade C';
+
+  const computedResultText = !allSubjectsPassed
+    ? 'FAILED / COMPARTMENT'
+    : percentage >= 75
+    ? 'PASSED - FIRST CLASS WITH DISTINCTION'
+    : percentage >= 60
+    ? 'PASSED - FIRST CLASS'
+    : percentage >= 50
+    ? 'PASSED - SECOND CLASS'
+    : 'PASSED';
 
   const memoNo = `SJC-MEMO-${student.hallTicket?.slice(-4) || '1089'}`;
 
@@ -76,7 +101,7 @@ Official Marks Memo / Progress Card:
 ${marksSummaryText}
 ------------------------------------
 • Total Scored: ${totalScored}/${totalMax} (${percentage}%)
-• Result: PASSED (Grade A1 Distinction)
+• Result: ${computedResultText} (${computedGrade})
 • Attendance: ${student.attendance}% (Regular)
 Principal: Sri Andhavarapu Sudarshan Rao (8143217785)`;
 
@@ -246,8 +271,8 @@ Principal: Sri Andhavarapu Sudarshan Rao (8143217785)`;
                   <td className="py-2 px-3 text-center text-slate-700 font-black">{totalMax}</td>
                   <td className="py-2 px-3 text-center text-slate-500">—</td>
                   <td className="py-2 px-3 text-center text-base font-black text-indigo-900">{totalScored}</td>
-                  <td className="py-2 px-3 text-right text-xs font-black text-emerald-700">
-                    {percentage}% • Grade A1
+                  <td className={`py-2 px-3 text-right text-xs font-black ${allSubjectsPassed ? 'text-emerald-700' : 'text-red-700'}`}>
+                    {percentage}% • {computedGrade}
                   </td>
                 </tr>
               </tbody>
@@ -257,7 +282,7 @@ Principal: Sri Andhavarapu Sudarshan Rao (8143217785)`;
           {/* Academic Result & Signatures */}
           <div className="pt-2 flex items-end justify-between text-xs">
             <div className="space-y-0.5 text-[11px]">
-              <p><span className="text-slate-500">Overall Result:</span> <strong className="text-emerald-700">PASSED - FIRST CLASS WITH DISTINCTION</strong></p>
+              <p><span className="text-slate-500">Overall Result:</span> <strong className={allSubjectsPassed ? 'text-emerald-700' : 'text-red-700'}>{computedResultText}</strong></p>
               <p><span className="text-slate-500">Student Phone:</span> <strong className="font-mono">{student.phone}</strong></p>
               <p><span className="text-slate-500">Father Mobile:</span> <strong className="font-mono">{student.fatherPhone || student.phone}</strong></p>
               <p className="text-[10px] text-slate-400 italic pt-0.5">Note: Keep this Memorandum of Marks for academic records and board verification.</p>

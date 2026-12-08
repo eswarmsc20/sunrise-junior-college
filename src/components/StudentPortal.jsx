@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
-import { User, Award, BookOpen, Calendar, CheckCircle2, Download, LogOut, ShieldCheck, Clock, FileText, MapPin, Navigation, Receipt, MessageSquare, AlertCircle } from 'lucide-react';
-import { COLLEGE_LOCATION, calculateDistanceMeters, createWhatsAppLink } from '../utils/geoUtils';
+import React, { useState, useEffect } from 'react';
+import { User, Award, BookOpen, Calendar, CheckCircle2, Download, LogOut, ShieldCheck, Clock, FileText, MapPin, Navigation, Receipt, MessageSquare, AlertCircle, AlertTriangle } from 'lucide-react';
+import { COLLEGE_LOCATION, calculateDistanceMeters, createWhatsAppLink, getCurrentGpsPosition, getCollegeDirectionsUrl } from '../utils/geoUtils';
+import { getTodayBiometricRecord } from '../utils/biometricAttendanceService';
 import sunriseLogo from '../assets/sunrise_official_logo.png';
 
 export default function StudentPortal({ 
@@ -13,13 +14,28 @@ export default function StudentPortal({
   onOpenExamPortal,
   onOpenBiometric
 }) {
+  const RADIUS = COLLEGE_LOCATION.allowedRadiusMeters; // 20 meters
   const [gpsLoading, setGpsLoading] = useState(false);
-  const [currentDistance, setCurrentDistance] = useState(student.attendanceLog?.gpsDistanceMeters || 18);
-  const [checkedIn, setCheckedIn] = useState(student.attendanceLog?.todayStatus === 'Present');
-  const [adminApproved, setAdminApproved] = useState(student.attendanceLog?.adminApproved ?? true);
-  const [simulatedLocation, setSimulatedLocation] = useState(true);
+  const [gpsError, setGpsError] = useState(null);
+  const [currentDistance, setCurrentDistance] = useState(null);
+  const [todayRecord, setTodayRecord] = useState(() =>
+    getTodayBiometricRecord(student.id || student.hallTicket, 'student')
+  );
+  const [locationCaution, setLocationCaution] = useState(false);
 
   const s = student;
+  const checkedIn = !!todayRecord;
+  const checkInTime = todayRecord?.checkInTime || s.attendanceLog?.checkInTime || '—';
+
+  useEffect(() => {
+    const refreshAttendance = () => {
+      setTodayRecord(getTodayBiometricRecord(student.id || student.hallTicket, 'student'));
+    };
+    refreshAttendance();
+    window.addEventListener('sunrise_biometric_updated', refreshAttendance);
+    return () => window.removeEventListener('sunrise_biometric_updated', refreshAttendance);
+  }, [student.id, student.hallTicket]);
+
   const fee = s.feeDetails || {
     totalFee: 35000,
     paidFee: 25000,
@@ -27,44 +43,51 @@ export default function StudentPortal({
     status: 'Partial Due'
   };
 
-  // GPS Check-in handler
-  const handleDetectGPS = () => {
+  // Real Live GPS Check handler (never fakes inside-campus on error)
+  const handleDetectGPS = async () => {
     setGpsLoading(true);
-    if ('geolocation' in navigator) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          const dist = calculateDistanceMeters(
-            pos.coords.latitude,
-            pos.coords.longitude,
-            COLLEGE_LOCATION.lat,
-            COLLEGE_LOCATION.lng
-          );
-          setCurrentDistance(dist);
-          setSimulatedLocation(false);
-          setGpsLoading(false);
-        },
-        (err) => {
-          // Fallback to simulated campus distance if permission is denied or running on desktop
-          setCurrentDistance(16);
-          setSimulatedLocation(true);
-          setGpsLoading(false);
-        },
-        { enableHighAccuracy: true, timeout: 6000 }
+    setGpsError(null);
+    setLocationCaution(false);
+    try {
+      const pos = await getCurrentGpsPosition();
+      const dist = calculateDistanceMeters(
+        pos.lat,
+        pos.lng,
+        COLLEGE_LOCATION.lat,
+        COLLEGE_LOCATION.lng
       );
-    } else {
-      setCurrentDistance(18);
+      setCurrentDistance(dist);
+      if (dist > RADIUS) {
+        setLocationCaution(true);
+        if (onSendAlert) {
+          onSendAlert({
+            title: "⚠️ Go to location and use it",
+            message: `You are ${dist}m away from Sunrise Junior College. Come within ${RADIUS} meters of college premises to mark biometric attendance.`
+          });
+        }
+      }
+    } catch (err) {
+      setGpsError(err.message || 'Unable to detect live GPS. Please enable Location/GPS.');
+      setCurrentDistance(null);
+      setLocationCaution(true);
+    } finally {
       setGpsLoading(false);
     }
   };
 
   const handleStudentCheckIn = () => {
-    if (currentDistance <= COLLEGE_LOCATION.allowedRadiusMeters) {
-      setCheckedIn(true);
-      setAdminApproved(true);
+    if (currentDistance !== null && currentDistance <= RADIUS) {
+      if (onOpenBiometric) {
+        onOpenBiometric();
+      }
+    } else {
+      setLocationCaution(true);
       if (onSendAlert) {
         onSendAlert({
-          title: "Attendance Recorded & Dispatched",
-          message: `Daily Attendance for ${s.name} recorded (within 50m radius). Notification sent to Student (${s.phone}) and Father (${s.fatherPhone}).`
+          title: "⚠️ Go to location and use it!",
+          message: currentDistance !== null
+            ? `You are ${currentDistance}m away from Sunrise Junior College (Limit: ${RADIUS}m). Go to college location and use biometric attendance.`
+            : `Please scan your live GPS location within ${RADIUS}m of Sunrise Junior College before using biometric attendance.`
         });
       }
     }
@@ -72,11 +95,12 @@ export default function StudentPortal({
 
   const attendanceWhatsAppMsg = `*SUNRISE JUNIOR COLLEGE, SRIKAKULAM*
 (BIE AP Code: 01089)
-Daily Attendance Notification:
+Daily Biometric Attendance Notification:
 ------------------------------------
 Dear Parent,
-Your ward *${s.name}* (Adm No: ${s.admissionNo}, Group: ${s.groupFull || s.group}) has been marked *PRESENT* today at Sunrise Junior College premises (Geofence GPS verified).
-Check-in Time: 08:42 AM
+Your ward *${s.name}* (Adm No: ${s.admissionNo}, Group: ${s.groupFull || s.group}) has been marked *PRESENT* today at Sunrise Junior College premises (${RADIUS}m Geofence & Face Biometric verified).
+Check-in Time: ${checkInTime}
+Distance: ${todayRecord?.distanceMeters ?? currentDistance ?? 0}m (Inside ${RADIUS}m)
 Campus: Day & Night Junction, Srikakulam.
 Principal Desk: 8143217785`;
 
@@ -156,23 +180,23 @@ Principal Desk: 8143217785`;
           </div>
         </div>
 
-        {/* 50-Meter Geofenced Daily Attendance Banner */}
-        <div className="bg-white rounded-3xl p-6 border-2 border-indigo-100 shadow-md">
+        {/* 20-Meter Geofenced Daily Biometric Attendance Banner */}
+        <div className="bg-white rounded-3xl p-6 border-2 border-indigo-100 shadow-md space-y-4">
           <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
             
             <div className="space-y-2">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="bg-indigo-100 text-indigo-900 text-xs font-black px-2.5 py-0.5 rounded-full flex items-center gap-1">
                   <Navigation className="w-3.5 h-3.5 text-indigo-600" />
-                  GPS 50-Meter Geofence Attendance
+                  GPS {RADIUS}-Meter Geofence Biometric Attendance
                 </span>
                 <span className="text-xs text-slate-500">
-                  College Radius: <strong>Within 50 Meters</strong>
+                  College Radius: <strong>Within {RADIUS} Meters</strong>
                 </span>
               </div>
 
               <h3 className="text-xl font-black text-slate-900">
-                Daily Campus Attendance Detection
+                Daily Campus Biometric Attendance
               </h3>
 
               <div className="flex flex-wrap items-center gap-4 text-xs">
@@ -181,12 +205,18 @@ Principal Desk: 8143217785`;
                   <span>College Coordinates: <strong>18.3069° N, 83.8936° E</strong> (Day & Night Jn)</span>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <span className="font-semibold text-slate-600">Your Current Distance:</span>
-                  <span className={`font-mono font-black px-2 py-0.5 rounded ${
-                    currentDistance <= 50 ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'
-                  }`}>
-                    {currentDistance} Meters {currentDistance <= 50 ? '(Inside 50m Zone)' : '(Outside Zone)'}
-                  </span>
+                  <span className="font-semibold text-slate-600">Live Distance:</span>
+                  {currentDistance !== null ? (
+                    <span className={`font-mono font-black px-2 py-0.5 rounded ${
+                      currentDistance <= RADIUS ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'
+                    }`}>
+                      {currentDistance}m {currentDistance <= RADIUS ? `(Inside ${RADIUS}m Zone)` : `(Outside ${RADIUS}m)`}
+                    </span>
+                  ) : (
+                    <span className="font-mono font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-600">
+                      Tap "Scan GPS" or "Face Biometric"
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
@@ -195,26 +225,26 @@ Principal Desk: 8143217785`;
               {onOpenBiometric && (
                 <button
                   onClick={onOpenBiometric}
-                  className="bg-cyan-700 hover:bg-cyan-800 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition flex items-center gap-1.5 shadow"
+                  className="bg-cyan-700 hover:bg-cyan-800 text-white text-xs font-black px-4 py-2.5 rounded-xl transition flex items-center gap-1.5 shadow cursor-pointer"
                 >
-                  <span>📷 Face Biometric Scan</span>
+                  <span>📷 Face Biometric Attendance ({RADIUS}m)</span>
                 </button>
               )}
 
               <button
                 onClick={handleDetectGPS}
                 disabled={gpsLoading}
-                className="bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold px-4 py-2.5 rounded-xl border border-slate-300 transition flex items-center gap-1.5"
+                className="bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold px-4 py-2.5 rounded-xl border border-slate-300 transition flex items-center gap-1.5 cursor-pointer"
               >
                 <Navigation className={`w-3.5 h-3.5 ${gpsLoading ? 'animate-spin' : ''}`} />
-                <span>{gpsLoading ? 'Detecting GPS...' : 'Scan GPS Location'}</span>
+                <span>{gpsLoading ? 'Detecting GPS...' : 'Scan Live GPS'}</span>
               </button>
 
               {checkedIn ? (
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <div className="bg-emerald-50 border border-emerald-300 text-emerald-800 font-bold text-xs px-4 py-2.5 rounded-xl flex items-center gap-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    <span>Attendance Marked Present (08:42 AM)</span>
+                    <span>PRESENT • Biometric Verified ({checkInTime})</span>
                   </div>
                   <a
                     href={fatherAttendanceWhatsApp}
@@ -230,20 +260,46 @@ Principal Desk: 8143217785`;
               ) : (
                 <button
                   onClick={handleStudentCheckIn}
-                  disabled={currentDistance > 50}
-                  className={`text-xs font-bold px-5 py-2.5 rounded-xl shadow transition flex items-center gap-2 ${
-                    currentDistance <= 50
+                  className={`text-xs font-bold px-5 py-2.5 rounded-xl shadow transition flex items-center gap-2 cursor-pointer ${
+                    currentDistance !== null && currentDistance <= RADIUS
                       ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                      : 'bg-slate-300 text-slate-500 cursor-not-allowed'
+                      : 'bg-amber-500 hover:bg-amber-600 text-slate-950'
                   }`}
                 >
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>Check In Daily Attendance</span>
+                  <span>Mark Biometric Attendance</span>
                 </button>
               )}
             </div>
 
           </div>
+
+          {/* Caution Banner when outside 20m */}
+          {locationCaution && !checkedIn && (
+            <div className="bg-red-50 border-2 border-red-300 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 text-xs">
+                <AlertTriangle className="w-5 h-5 text-red-600 flex-shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-black text-red-700 text-sm">⚠️ CAUTION: Go to location and use it</p>
+                  <p className="text-red-900 font-semibold">
+                    దయచేసి కాలేజీ లొకేషన్ ({RADIUS} మీటర్ల పరిధి) కి వచ్చి బయోమెట్రిక్ హాజరు వేయండి.
+                  </p>
+                  <p className="text-slate-600 mt-0.5">
+                    {gpsError || `You are ${currentDistance}m away from Sunrise Junior College. Attendance is allowed only within ${RADIUS}m.`}
+                  </p>
+                </div>
+              </div>
+              <a
+                href={getCollegeDirectionsUrl()}
+                target="_blank"
+                rel="noreferrer"
+                className="bg-red-600 hover:bg-red-700 text-white font-bold text-xs px-3.5 py-2 rounded-xl flex items-center gap-1.5 flex-shrink-0 shadow"
+              >
+                <Navigation className="w-3.5 h-3.5" />
+                <span>Open Directions</span>
+              </a>
+            </div>
+          )}
         </div>
 
         {/* 4 Summary Metric Cards */}
@@ -378,7 +434,7 @@ Principal Desk: 8143217785`;
                 <span>Direct WhatsApp & SMS Integration</span>
               </div>
               <p className="text-xs text-slate-600 leading-relaxed">
-                All fee receipts, test marks, and 50m geofence daily attendance are synchronized directly with your father ({s.fatherName} - {s.fatherPhone}).
+                All fee receipts, test marks, and 20m geofence daily biometric attendance are synchronized directly with your father ({s.fatherName} - {s.fatherPhone}).
               </p>
             </div>
 

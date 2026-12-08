@@ -2,9 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { Users, School, BookOpen, ShieldCheck, FileSpreadsheet, Plus, Search, Filter, Phone, CheckCircle, Clock, Trash2, LogOut, Bell, Sparkles, Receipt, Award, MessageSquare, MapPin, Check, Mail, UserPlus, Edit3, RotateCcw, AlertTriangle } from 'lucide-react';
 import initialStudents from '../data/studentsData.json';
 import initialTeachers from '../data/teachersData.json';
-import { createWhatsAppLink } from '../utils/geoUtils';
+import { createWhatsAppLink, COLLEGE_LOCATION } from '../utils/geoUtils';
 import { getSavedExamQuestions, saveExamQuestions, DEFAULT_EXAM_QUESTIONS } from '../data/defaultExamQuestions';
 import { getMarksApprovalRequests, getEnrolledStudents } from '../utils/marksApprovalService';
+import { getTodayBiometricLogs } from '../utils/biometricAttendanceService';
 import AdminMarksApprovalSection from './AdminMarksApprovalSection';
 import sunriseLogo from '../assets/sunrise_official_logo.png';
 
@@ -33,6 +34,7 @@ export default function AdminPortal({
   });
 
   const [marksApprovals, setMarksApprovals] = useState(() => getMarksApprovalRequests());
+  const [todayBiometricLogs, setTodayBiometricLogs] = useState(() => getTodayBiometricLogs());
   
   useEffect(() => {
     const handleApprovals = () => {
@@ -41,11 +43,24 @@ export default function AdminPortal({
     const handleStudents = () => {
       setStudents(getEnrolledStudents());
     };
+    const handleTeachers = () => {
+      const saved = localStorage.getItem('sunrise_enrolled_teachers');
+      setTeachers(saved ? JSON.parse(saved) : initialTeachers);
+    };
+    const handleBiometric = () => {
+      setTodayBiometricLogs(getTodayBiometricLogs());
+      setStudents(getEnrolledStudents());
+      handleTeachers();
+    };
     window.addEventListener('sunrise_marks_approvals_updated', handleApprovals);
     window.addEventListener('sunrise_students_updated', handleStudents);
+    window.addEventListener('sunrise_teachers_updated', handleTeachers);
+    window.addEventListener('sunrise_biometric_updated', handleBiometric);
     return () => {
       window.removeEventListener('sunrise_marks_approvals_updated', handleApprovals);
       window.removeEventListener('sunrise_students_updated', handleStudents);
+      window.removeEventListener('sunrise_teachers_updated', handleTeachers);
+      window.removeEventListener('sunrise_biometric_updated', handleBiometric);
     };
   }, []);
   
@@ -248,7 +263,7 @@ export default function AdminPortal({
     if (onSendAlert) {
       onSendAlert({
         title: "All GPS Attendance Approved & Dispatched",
-        message: `Admin approved 50m geofence daily attendance. SMS & WhatsApp notifications successfully broadcast to all students and their fathers!`
+        message: `Admin approved 20m geofence daily biometric attendance. SMS & WhatsApp notifications successfully broadcast to all students and their fathers!`
       });
     }
   };
@@ -573,7 +588,7 @@ export default function AdminPortal({
             }`}
           >
             <MapPin className="w-4 h-4 text-emerald-400" />
-            <span>GPS 50m Attendance</span>
+            <span>GPS 20m Attendance ({todayBiometricLogs.length})</span>
           </button>
 
           <button
@@ -1120,19 +1135,88 @@ export default function AdminPortal({
         )}
 
 
-        {/* Tab 5: GPS Geofence (50m) Attendance */}
+        {/* Tab 5: GPS Geofence (20m) Biometric Attendance */}
         {activeTab === 'attendance' && (
-          <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-sm space-y-6">
+          <div className="space-y-6">
+            {/* Live Today's 20m Biometric Check-ins (Teachers & Students) */}
+            <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-sm space-y-4">
+              <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="bg-emerald-100 text-emerald-800 text-xs font-black px-2.5 py-0.5 rounded-full">
+                      Live 20m Biometric Logs Today ({todayBiometricLogs.length})
+                    </span>
+                    <span className="text-xs text-slate-500">Students & Teachers Verified Within 20m</span>
+                  </div>
+                  <h3 className="text-lg font-extrabold text-slate-900 mt-1">
+                    Verified Biometric Attendance (Students & Faculty)
+                  </h3>
+                </div>
+                {onOpenBiometric && (
+                  <button
+                    onClick={onOpenBiometric}
+                    className="bg-cyan-700 hover:bg-cyan-800 text-white font-bold text-xs px-4 py-2.5 rounded-xl transition shadow cursor-pointer"
+                  >
+                    📷 Open 20m Biometric Scanner
+                  </button>
+                )}
+              </div>
+
+              {todayBiometricLogs.length === 0 ? (
+                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-6 text-center text-xs text-slate-500">
+                  No live 20m biometric scans recorded yet today. When students or teachers scan biometric within 20m of college, their verified PRESENT logs appear here instantly.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-bold">
+                      <tr>
+                        <th className="py-2.5 px-3">Role</th>
+                        <th className="py-2.5 px-3">ID / Roll</th>
+                        <th className="py-2.5 px-3">Name</th>
+                        <th className="py-2.5 px-3 text-center">Distance (≤20m)</th>
+                        <th className="py-2.5 px-3 text-center">Check-In Time</th>
+                        <th className="py-2.5 px-3 text-center">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {todayBiometricLogs.map((log) => (
+                        <tr key={log.id} className="hover:bg-slate-50">
+                          <td className="py-2.5 px-3">
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                              log.role === 'teacher' ? 'bg-blue-100 text-blue-800' : 'bg-indigo-100 text-indigo-800'
+                            }`}>
+                              {log.role === 'teacher' ? 'Teacher' : 'Student'}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 font-mono font-bold text-slate-700">{log.identifier}</td>
+                          <td className="py-2.5 px-3 font-bold text-slate-900">{log.name}</td>
+                          <td className="py-2.5 px-3 text-center font-mono font-bold text-emerald-700">{log.distanceMeters}m</td>
+                          <td className="py-2.5 px-3 text-center font-mono text-slate-700">{log.checkInTime}</td>
+                          <td className="py-2.5 px-3 text-center">
+                            <span className="bg-emerald-600 text-white text-[10px] font-black px-2.5 py-0.5 rounded-full">
+                              ✓ PRESENT (Biometric)
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-sm space-y-6">
             <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 border-b border-slate-100 pb-4">
               <div>
                 <div className="flex items-center gap-2">
                   <span className="bg-emerald-100 text-emerald-800 text-xs font-bold px-2.5 py-0.5 rounded-full">
-                    GPS Geofencing Active (50m Radius)
+                    GPS Geofencing Active (20m Radius)
                   </span>
                   <span className="text-xs text-slate-500">College: 18.3069° N, 83.8936° E</span>
                 </div>
                 <h3 className="text-xl font-extrabold text-slate-900 mt-1">Daily Student Attendance Validation</h3>
-                <p className="text-xs text-slate-500">Students must be within 50 meters of campus for attendance detection</p>
+                <p className="text-xs text-slate-500">Students & teachers must be within 20 meters of campus for biometric attendance</p>
               </div>
 
               <button
@@ -1152,15 +1236,16 @@ export default function AdminPortal({
                     <th className="py-3 px-3">Student Name</th>
                     <th className="py-3 px-3">Father & Contact</th>
                     <th className="py-3 px-3 text-center">GPS Distance</th>
-                    <th className="py-3 px-3 text-center">Geofence (≤50m)</th>
+                    <th className="py-3 px-3 text-center">Geofence (≤20m)</th>
                     <th className="py-3 px-3 text-center">Status</th>
                     <th className="py-3 px-3 text-center">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {students.slice(0, 15).map((s) => {
-                    const dist = s.attendanceLog?.gpsDistanceMeters || 18;
-                    const isInside = dist <= 50;
+                    const dist = s.attendanceLog?.gpsDistanceMeters ?? 14;
+                    const isInside = dist <= COLLEGE_LOCATION.allowedRadiusMeters;
+                    const checkIn = s.attendanceLog?.checkInTime || '08:45 AM';
                     return (
                       <tr key={s.id} className="hover:bg-slate-50">
                         <td className="py-3 px-3 font-mono font-bold text-indigo-700">{s.admissionNo}</td>
@@ -1170,17 +1255,17 @@ export default function AdminPortal({
                         <td className="py-3 px-3 text-center">
                           {isInside ? (
                             <span className="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5 rounded">
-                              Inside 50m Zone
+                              Inside 20m Zone
                             </span>
                           ) : (
                             <span className="bg-red-100 text-red-800 text-[10px] font-bold px-2 py-0.5 rounded">
-                              Outside Zone
+                              Outside 20m Zone
                             </span>
                           )}
                         </td>
                         <td className="py-3 px-3 text-center">
                           <span className="bg-emerald-500 text-white text-[10px] font-bold px-2 py-0.5 rounded">
-                            Present (08:42 AM)
+                            Present ({checkIn})
                           </span>
                         </td>
                         <td className="py-3 px-3 text-center">
@@ -1204,6 +1289,7 @@ export default function AdminPortal({
                   })}
                 </tbody>
               </table>
+            </div>
             </div>
           </div>
         )}
